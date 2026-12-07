@@ -1,0 +1,30 @@
+version: 2
+updates:
+  - package-ecosystem: pip
+    directory: "/services/api"
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: "/services/simulator"
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: "/services/anomaly"
+    schedule:
+      interval: monthly
+  - package-ecosystem: pip
+    directory: "/services/ai-gateway"
+    schedule:
+      interval: monthly
+  - package-ecosystem: npm
+    directory: "/frontend"
+    schedule:
+      interval: monthly
+  - package-ecosystem: docker
+    directory: "/"
+    schedule:
+      interval: monthly
+  - package-ecosystem: github-actions
+    directory: "/"
+    schedule:
+      interval: monthly

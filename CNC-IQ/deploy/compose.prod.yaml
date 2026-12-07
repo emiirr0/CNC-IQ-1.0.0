@@ -1,0 +1,71 @@
+services:
+  openplc:
+    ports: []
+  mysql:
+    ports: []
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-cnciq}
+      MYSQL_USER: ${MYSQL_USER:-cnciq}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?Set a unique MYSQL_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?Set a unique MYSQL_ROOT_PASSWORD}
+  api:
+    build:
+      context: ..
+      dockerfile: services/api/Dockerfile
+    image: cnciq-api:${CNCIQ_VERSION:-latest}
+    ports: []
+    volumes:
+      - anomaly-data:/data
+    environment:
+      AUTH_ENABLED: "true"
+      CORS_ORIGINS: https://${PUBLIC_DOMAIN}
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-cnciq}:${MYSQL_PASSWORD:?Set a unique MYSQL_PASSWORD}@mysql:3306/${MYSQL_DATABASE:-cnciq}?charset=utf8mb4
+      SIMULATOR_TOKEN: ${SIMULATOR_TOKEN:?Set a random SIMULATOR_TOKEN}
+      OIDC_ISSUER: ${OIDC_ISSUER:?Set the OIDC issuer URL}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:?Set the OIDC JWKS URL}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:?Set the OIDC audience}
+      AI_GATEWAY_TOKEN: ${AI_GATEWAY_TOKEN:?Set a random AI_GATEWAY_TOKEN}
+  simulator:
+    image: cnciq-api:${CNCIQ_VERSION:-latest}
+    pull_policy: never
+    volumes: []
+  ai-gateway:
+    image: cnciq-ai:${CNCIQ_VERSION:-latest}
+    build:
+      context: ../services/ai-gateway
+    volumes: []
+    ports: []
+    environment:
+      AI_GATEWAY_TOKEN: ${AI_GATEWAY_TOKEN:?Set a random AI_GATEWAY_TOKEN}
+  dashboard:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile.prod
+      args:
+        VITE_OIDC_AUTHORITY: ${VITE_OIDC_AUTHORITY:?Set the OIDC provider URL}
+        VITE_OIDC_CLIENT_ID: ${VITE_OIDC_CLIENT_ID:?Set the OIDC SPA client ID}
+        VITE_OIDC_API_SCOPE: ${VITE_OIDC_API_SCOPE:-cnciq-api}
+    image: cnciq-dashboard:${CNCIQ_VERSION:-latest}
+    ports: []
+    volumes: []
+  caddy:
+    image: caddy:2-alpine
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN:?Set PUBLIC_DOMAIN in the production environment}
+      TLS_EMAIL: ${TLS_EMAIL:?Set TLS_EMAIL for certificate notifications}
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      dashboard:
+        condition: service_started
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+  caddy-config:

@@ -1,0 +1,140 @@
+services:
+  openplc:
+    image: ghcr.io/autonomy-logic/openplc-runtime:v4.3.0
+    ports:
+      - "127.0.0.1:8443:8443"
+      - "127.0.0.1:502:502"
+    volumes:
+      - openplc-data:/var/run/runtime
+    restart: unless-stopped
+
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: ${MYSQL_DATABASE:-kalipiq}
+      MYSQL_USER: ${MYSQL_USER:-kalipiq}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:-local-dev-password}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:-local-dev-root-password}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h 127.0.0.1 -u root -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+      start_period: 15s
+    restart: unless-stopped
+
+  api:
+    image: deploy-api:latest
+    build:
+      context: ..
+      dockerfile: services/api/Dockerfile
+    command: ["sh", "-c", "if [ ! -f \"$${ANOMALY_MODEL_PATH}\" ]; then python -m cnciq_anomaly.train --output \"$${ANOMALY_MODEL_PATH}\"; fi && alembic upgrade head && uvicorn cnciq_api.main:app --host 0.0.0.0 --port 8000"]
+    environment:
+      DATABASE_URL: mysql+pymysql://${MYSQL_USER:-kalipiq}:${MYSQL_PASSWORD:-local-dev-password}@mysql:3306/${MYSQL_DATABASE:-kalipiq}?charset=utf8mb4
+      MODBUS_HOST: openplc
+      MODBUS_PORT: 502
+      MODBUS_DEVICE_ID: ${MODBUS_DEVICE_ID:-1}
+      COLLECTOR_ENABLED: "true"
+      TELEMETRY_MODE: ${TELEMETRY_MODE:-simulation}
+      SIMULATOR_TOKEN: ${SIMULATOR_TOKEN:-local-simulation-token}
+      COLLECTOR_INTERVAL_SECONDS: ${COLLECTOR_INTERVAL_SECONDS:-1}
+      STALE_AFTER_SECONDS: ${STALE_AFTER_SECONDS:-5}
+      ANOMALY_MODEL_PATH: /data/cnc-iforest.joblib
+      CORS_ORIGINS: http://localhost:5173
+      AUTH_ENABLED: ${AUTH_ENABLED:-false}
+      OIDC_ISSUER: ${OIDC_ISSUER:-}
+      OIDC_JWKS_URL: ${OIDC_JWKS_URL:-}
+      OIDC_AUDIENCE: ${OIDC_AUDIENCE:-cnciq-api}
+      AI_GATEWAY_URL: http://ai-gateway:8001
+      AI_GATEWAY_TOKEN: ${AI_GATEWAY_TOKEN:-local-ai-gateway-token}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-20}
+      PYTHONPATH: /app/src:/simulator/src:/anomaly/src
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      mysql:
+        condition: service_healthy
+      openplc:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/api/v1/health/ready', timeout=2)"]
+      interval: 15s
+      timeout: 3s
+      retries: 5
+      start_period: 20s
+    restart: unless-stopped
+    volumes:
+      - anomaly-data:/data
+      - ../services/api/src:/app/src
+      - ../services/api/tests:/app/tests
+      - ../services/api/alembic:/app/alembic
+      - ../services/simulator/src:/simulator/src
+      - ../services/simulator/tests:/simulator/tests
+      - ../services/anomaly/src:/anomaly/src
+      - ../services/anomaly/tests:/anomaly/tests
+
+  ai-gateway:
+    image: deploy-api:latest
+    pull_policy: never
+    command: ["uvicorn", "cnciq_ai.main:app", "--host", "0.0.0.0", "--port", "8001"]
+    environment:
+      AI_PROVIDER: ${AI_PROVIDER:-disabled}
+      AI_API_BASE_URL: ${AI_API_BASE_URL:-}
+      AI_API_KEY: ${AI_API_KEY:-}
+      AI_MODEL: ${AI_MODEL:-}
+      AI_GATEWAY_TOKEN: ${AI_GATEWAY_TOKEN:-local-ai-gateway-token}
+      AI_TIMEOUT_SECONDS: ${AI_TIMEOUT_SECONDS:-20}
+      PYTHONPATH: /ai/src
+    expose:
+      - "8001"
+    volumes:
+      - ../services/ai-gateway/src:/ai/src
+      - ../services/ai-gateway/tests:/ai/tests
+    depends_on:
+      api:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8001/health/live', timeout=2)"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
+    restart: unless-stopped
+
+  simulator:
+    image: deploy-api:latest
+    pull_policy: never
+    command: ["sh", "-c", "if [ \"$${TELEMETRY_MODE}\" = \"plc\" ]; then exec sleep infinity; elif [ \"$${TELEMETRY_MODE}\" = \"simulation_plc\" ]; then exec python -m cnciq_simulator --modbus --host openplc --port 502 --count 0 --interval $${SIMULATOR_INTERVAL_SECONDS:-1}; else exec python -m cnciq_simulator --http --api-url http://api:8000 --count 0 --interval $${SIMULATOR_INTERVAL_SECONDS:-1}; fi"]
+    depends_on:
+      openplc:
+        condition: service_healthy
+      api:
+        condition: service_started
+    environment:
+      PYTHONPATH: /app/src:/simulator/src:/anomaly/src
+      SIMULATOR_TOKEN: ${SIMULATOR_TOKEN:-local-simulation-token}
+      TELEMETRY_MODE: ${TELEMETRY_MODE:-simulation}
+      SIMULATOR_INTERVAL_SECONDS: ${SIMULATOR_INTERVAL_SECONDS:-1}
+    volumes:
+      - ../services/simulator/src:/simulator/src
+    restart: unless-stopped
+
+  dashboard:
+    build:
+      context: ../frontend
+      dockerfile: Dockerfile
+    ports:
+      - "127.0.0.1:5173:5173"
+    volumes:
+      - ../frontend:/app
+      - /app/node_modules
+    depends_on:
+      - api
+    restart: unless-stopped
+
+volumes:
+  openplc-data:
+  mysql-data:
+  anomaly-data:

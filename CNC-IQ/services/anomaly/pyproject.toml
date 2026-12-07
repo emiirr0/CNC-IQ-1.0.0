@@ -1,0 +1,21 @@
+[build-system]
+requires = ["setuptools>=75"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "cnciq-anomaly"
+version = "0.1.0"
+description = "scikit-learn spindle vibration and load anomaly model for CNC-IQ"
+requires-python = ">=3.11"
+dependencies = [
+  "scikit-learn>=1.5,<1.8",
+  "joblib>=1.4,<2",
+  "numpy>=1.24,<2.3",
+  "scipy>=1.10,<1.16",
+]
+
+[project.scripts]
+cnciq-train-anomaly = "cnciq_anomaly.train:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
